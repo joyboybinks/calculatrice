@@ -15,16 +15,16 @@ var currentIndex int = -1
 func main() {
 	scanner := bufio.NewScanner(os.Stdin)
 	fmt.Println("=== Calculatrice scientifique console ===")
-	fmt.Println("Commandes spéciales : 'prev', 'next', 'export', 'exit'")
+	fmt.Println("Commandes : 'prev', 'next', 'export', 'exit'")
+
 	for {
 		fmt.Print("> ")
 		if !scanner.Scan() {
 			break
 		}
 		input := scanner.Text()
-		input = strings.TrimSpace(input)
 
-		switch input {
+		switch strings.TrimSpace(input) {
 		case "exit":
 			return
 		case "prev":
@@ -44,8 +44,7 @@ func main() {
 			}
 			continue
 		case "export":
-			err := exportHistory()
-			if err != nil {
+			if err := exportHistory(); err != nil {
 				fmt.Println("Erreur export :", err)
 			} else {
 				fmt.Println("Historique exporté dans historique.txt")
@@ -53,7 +52,7 @@ func main() {
 			continue
 		}
 
-		result, err := evaluateExpression(input)
+		result, err := evaluate(input)
 		if err != nil {
 			fmt.Println("Erreur :", err)
 			continue
@@ -72,94 +71,124 @@ func exportHistory() error {
 	}
 	defer file.Close()
 	for _, entry := range history {
-		_, err := file.WriteString(entry + "\n")
-		if err != nil {
+		if _, err := file.WriteString(entry + "\n"); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Évaluation d'expressions avec fonctions scientifiques et parenthèses
-func evaluateExpression(expr string) (float64, error) {
+// Évaluation principale
+func evaluate(expr string) (float64, error) {
+	// Supprimer tous les espaces
+	expr = strings.ReplaceAll(expr, " ", "")
+	// Remplacer les constantes
 	expr = strings.ReplaceAll(expr, "pi", fmt.Sprintf("%f", math.Pi))
 	expr = strings.ReplaceAll(expr, "e", fmt.Sprintf("%f", math.E))
-	expr = strings.ReplaceAll(expr, " ", "")
+	return evalExpr(expr)
+}
 
-	// Gestion des parenthèses
-	for strings.Contains(expr, "(") {
+// Évaluation récursive avec fonctions et parenthèses
+func evalExpr(expr string) (float64, error) {
+	// Traiter les parenthèses les plus internes d'abord
+	for {
 		start := strings.LastIndex(expr, "(")
-		end := strings.Index(expr[start:], ")") + start
-		if end < start {
-			return 0, fmt.Errorf("parenthèses manquantes")
+		if start == -1 {
+			break
 		}
-		inside := expr[start+1 : end]
-		val, err := evaluateExpression(inside)
+		end := strings.Index(expr[start:], ")")
+		if end == -1 {
+			return 0, fmt.Errorf("parenthèse fermante manquante")
+		}
+		end = start + end
+		val, err := evalExpr(expr[start+1 : end])
 		if err != nil {
 			return 0, err
 		}
 		expr = expr[:start] + fmt.Sprintf("%f", val) + expr[end+1:]
 	}
 
-	// Fonctions scientifiques
-	funcNames := []string{"sin", "cos", "tan", "sqrt", "log", "ln"}
-	for _, f := range funcNames {
-		for strings.Contains(expr, f+"(") {
-			start := strings.Index(expr, f+"(") + len(f) + 1
+	// Traiter toutes les fonctions
+	funcs := map[string]func(float64) (float64, error){
+		"sin": func(v float64) (float64, error) { return math.Sin(v), nil },
+		"cos": func(v float64) (float64, error) { return math.Cos(v), nil },
+		"tan": func(v float64) (float64, error) { return math.Tan(v), nil },
+		"sqrt": func(v float64) (float64, error) {
+			if v < 0 {
+				return 0, fmt.Errorf("racine carrée négative")
+			}
+			return math.Sqrt(v), nil
+		},
+		"ln": func(v float64) (float64, error) {
+			if v <= 0 {
+				return 0, fmt.Errorf("logarithme népérien invalide")
+			}
+			return math.Log(v), nil
+		},
+		"log": func(v float64) (float64, error) {
+			if v <= 0 {
+				return 0, fmt.Errorf("logarithme invalide")
+			}
+			return math.Log10(v), nil
+		},
+	}
+
+	for name, fn := range funcs {
+		for {
+			idx := strings.Index(expr, name)
+			if idx == -1 {
+				break
+			}
+			// Sauter tout espace après le nom
+			startParen := idx + len(name)
+			for startParen < len(expr) && expr[startParen] == ' ' {
+				startParen++
+			}
+			if startParen >= len(expr) || expr[startParen] != '(' {
+				return 0, fmt.Errorf("fonction %s malformée", name)
+			}
+			// Extraire la sous-expression
+			start := startParen + 1
 			count := 1
-			j := start
-			for j < len(expr) && count > 0 {
-				if expr[j] == '(' {
+			end := start
+			for end < len(expr) && count > 0 {
+				if expr[end] == '(' {
 					count++
-				} else if expr[j] == ')' {
+				} else if expr[end] == ')' {
 					count--
 				}
-				j++
+				end++
 			}
-			inside := expr[start : j-1]
-			val, err := evaluateExpression(inside)
+			if count != 0 {
+				return 0, fmt.Errorf("parenthèses manquantes pour %s", name)
+			}
+			val, err := evalExpr(expr[start : end-1])
 			if err != nil {
 				return 0, err
 			}
-			var res float64
-			switch f {
-			case "sin":
-				res = math.Sin(val)
-			case "cos":
-				res = math.Cos(val)
-			case "tan":
-				res = math.Tan(val)
-			case "sqrt":
-				if val < 0 {
-					return 0, fmt.Errorf("racine carrée négative")
-				}
-				res = math.Sqrt(val)
-			case "log":
-				if val <= 0 {
-					return 0, fmt.Errorf("logarithme invalide")
-				}
-				res = math.Log10(val)
-			case "ln":
-				if val <= 0 {
-					return 0, fmt.Errorf("logarithme népérien invalide")
-				}
-				res = math.Log(val)
+			res, err := fn(val)
+			if err != nil {
+				return 0, err
 			}
-			expr = strings.Replace(expr, f+"("+inside+")", fmt.Sprintf("%f", res), 1)
+			expr = expr[:idx] + fmt.Sprintf("%f", res) + expr[end:]
 		}
 	}
 
-	// Évaluation finale
+	// Maintenant il ne reste que des nombres et opérateurs
 	return evalSimple(expr)
 }
 
-// Évaluation des opérations + - * / ^
+// Évaluation finale + - * / ^
 func evalSimple(expr string) (float64, error) {
+	if expr == "" {
+		return 0, fmt.Errorf("expression vide")
+	}
+
 	tokens := []string{}
 	num := ""
 	for i := 0; i < len(expr); i++ {
 		c := expr[i]
-		if (c >= '0' && c <= '9') || c == '.' {
+		if (c >= '0' && c <= '9') || c == '.' || (c == '-' && (i == 0 || expr[i-1] == '(')) {
 			num += string(c)
 		} else {
 			if num != "" {
@@ -173,7 +202,7 @@ func evalSimple(expr string) (float64, error) {
 		tokens = append(tokens, num)
 	}
 
-	// Exposants
+	// Exposants ^
 	for i := 0; i < len(tokens); i++ {
 		if tokens[i] == "^" {
 			a, _ := strconv.ParseFloat(tokens[i-1], 64)
@@ -184,7 +213,7 @@ func evalSimple(expr string) (float64, error) {
 		}
 	}
 
-	// Multiplication et division
+	// Multiplication * et division /
 	for i := 0; i < len(tokens); i++ {
 		if tokens[i] == "*" || tokens[i] == "/" {
 			a, _ := strconv.ParseFloat(tokens[i-1], 64)
@@ -204,7 +233,7 @@ func evalSimple(expr string) (float64, error) {
 		}
 	}
 
-	// Addition et soustraction
+	// Addition + et soustraction -
 	for i := 0; i < len(tokens); i++ {
 		if tokens[i] == "+" || tokens[i] == "-" {
 			a, _ := strconv.ParseFloat(tokens[i-1], 64)
